@@ -4,7 +4,16 @@ Changelog
 Unreleased
 ----------
 
-* Initial release.
+* Handle zero river discharge without producing a ``0/0`` boundary
+  velocity.
+* Run exactly through ``T`` and save a final output frame when ``T`` is not
+  a multiple of the output interval.
+* Add :meth:`~swre.model.ShallowWaterModel.configure_step` for continuing a
+  model loaded from NetCDF.
+* Validate timestepping inputs, forcing values, physical constants, and
+  initial state arrays.
+* Display Hovmöller plot time axes in days while retaining seconds in the
+  output dataset.
 
 Versus the ``rivest`` reference
 -------------------------------

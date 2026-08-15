@@ -70,6 +70,48 @@ def test_netcdf_roundtrip():
     assert np.allclose(model.h, model2.h)
     assert np.allclose(model.u, model2.u)
 
+    model2.configure_step(dt=1.0, Q_frc=Q_frc, sl_frc=sl_frc)
+    model2.step()
+    assert model2.t == pytest.approx(601.0)
+
+
+def test_zero_discharge_remains_finite():
+    model = ShallowWaterModel(make_dom())
+    ds = model.run(
+        dt=1.0,
+        T=10.0,
+        save_every=4,
+        Q_frc=lambda t: 0.0,
+        sl_frc=lambda t: 0.0,
+    )
+    assert np.isfinite(ds.h.values).all()
+    assert np.isfinite(ds.u.values).all()
+    assert ds.t.values.tolist() == [0.0, 4.0, 8.0, 10.0]
+    assert model.t == pytest.approx(10.0)
+
+    fig = model.plot_hovmoller("eta")
+    ax = fig.axes[0]
+    assert ax.get_ylabel() == "time [days]"
+    assert ds.t.attrs["units"] == "s"
+    assert ds.t.values[-1] == pytest.approx(10.0)
+    # The plotted y coordinates are converted from seconds to days.
+    y_coordinates = ax.collections[0].get_coordinates()[..., 1]
+    assert y_coordinates.min() == pytest.approx(-2.0 / 86400.0)
+    assert y_coordinates.max() == pytest.approx(11.0 / 86400.0)
+    fig.clear()
+
+
+def test_run_rejects_partial_timestep():
+    model = ShallowWaterModel(make_dom())
+    with pytest.raises(ValueError, match="integer multiple"):
+        model.run(
+            dt=3.0,
+            T=10.0,
+            save_every=1,
+            Q_frc=lambda t: 100.0,
+            sl_frc=lambda t: 0.0,
+        )
+
 
 def test_yaml_roundtrip():
     d = make_dom()
@@ -101,3 +143,9 @@ def test_negative_river_slope_raises():
             H=np.linspace(-10, 0, 11),  # bed rises toward ocean
             H_mouth=10.0,
         )
+
+
+def test_initial_state_must_be_physical():
+    model = ShallowWaterModel(make_dom())
+    with pytest.raises(ValueError, match="Initial h"):
+        model.initialise(h=np.zeros(model.domain.N))

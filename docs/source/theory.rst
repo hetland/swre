@@ -78,6 +78,11 @@ The CFL condition is checked once at the start of
 explicit Laplacian requires :math:`\nu\,\Delta t / \Delta x^2 \le 1/2`,
 also checked.
 
+The reported ``cfl`` metadata uses the inverse form
+:math:`\Delta x / (\Delta t\sqrt{gH})`, so stable values are greater than
+or equal to one. A run covers exactly ``T/dt`` whole timesteps; ``T`` must
+therefore be an integer multiple of ``dt``.
+
 Boundary conditions
 -------------------
 
@@ -97,6 +102,10 @@ where :math:`S = (H_0 - H_1)/\Delta x` is the bed slope at the river
 end. This makes the upstream end a pure Dirichlet condition; sub-grid
 backwater dynamics (the M1 etc. profiles) develop spontaneously
 downstream of :math:`x=0`.
+
+At exactly zero discharge the Manning expression is degenerate. The model
+sets the boundary velocity to zero and uses its still-water initialization
+depth at the river boundary.
 
 Downstream (ocean end, :math:`x = L`)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

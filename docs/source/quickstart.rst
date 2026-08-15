@@ -35,6 +35,9 @@ output:
    fig = model.plot_snapshot()
    fig = model.plot_hovmoller("eta")
 
+Hovmöller plots display time in days for readability, while the ``t``
+coordinate in the returned dataset remains in seconds.
+
 What happens during a run
 -------------------------
 
@@ -42,9 +45,10 @@ What happens during a run
 2. The CFL number ``(dx/dt)/√(g·max(h))`` and the diffusive stability
    ``ν·dt/dx²`` are checked. Violations raise :class:`ValueError` before
    any time stepping happens.
-3. The forward-backward integrator runs for ``T/dt`` steps, snapshotting
-   ``h``, ``u``, and the free-surface elevation ``η = h + H`` to memory
-   every ``save_every`` steps.
+3. ``T`` must be an integer multiple of ``dt``. The forward-backward
+   integrator runs for exactly ``T/dt`` steps, snapshotting ``h``, ``u``,
+   and the free-surface elevation ``η = h + H`` every ``save_every``
+   steps and at the final step.
 4. The result is returned as an :class:`xarray.Dataset` and stored on
    the model as ``model.output``.
 5. :meth:`~swre.model.ShallowWaterModel.to_netcdf` persists the whole
@@ -68,3 +72,11 @@ NetCDF round-trip:
 
    model.to_netcdf("run.nc")
    model2 = ShallowWaterModel.from_netcdf("run.nc")
+
+To continue a reloaded model, supply new forcing functions and a timestep,
+then advance it:
+
+.. code-block:: python
+
+   model2.configure_step(dt=1.0, Q_frc=Q_frc, sl_frc=sl_frc)
+   model2.step(600)

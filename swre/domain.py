@@ -84,6 +84,12 @@ class Domain:
             raise ValueError("x, W, H must have the same shape")
         if self.x.size < 4:
             raise ValueError("Need at least 4 grid points")
+        if not np.isfinite(self.x).all():
+            raise ValueError("All x coordinates must be finite")
+        if not np.isfinite(self.W).all():
+            raise ValueError("All channel widths W must be finite")
+        if not np.isfinite(self.H).all():
+            raise ValueError("All bed elevations H must be finite")
 
         diffs = np.diff(self.x)
         self.dx = float(np.mean(diffs))
@@ -97,6 +103,12 @@ class Domain:
             raise ValueError("All channel widths W must be positive")
         if self.H_mouth <= 0:
             raise ValueError("H_mouth must be positive")
+        if not np.isfinite(self.H_mouth):
+            raise ValueError("H_mouth must be finite")
+        if not np.isfinite(self.g) or self.g <= 0:
+            raise ValueError("g must be a positive finite number")
+        if not np.isfinite(self.cd) or self.cd <= 0:
+            raise ValueError("cd must be a positive finite number")
 
         # River slope at the upstream end (used for Manning balance BC).
         # H is positive up, the river is at x=0, so H[0] > H[1] gives a
@@ -222,8 +234,8 @@ class Domain:
         """Save the domain definition to a YAML configuration file.
 
         The arrays ``x``, ``W``, ``H`` are stored as plain lists; for
-        large grids prefer :meth:`to_netcdf` (on the :class:`Model`
-        output) instead.
+        large grids prefer :meth:`~swre.model.ShallowWaterModel.to_netcdf`
+        on model output instead.
         """
         cfg = {
             "x": self.x.tolist(),

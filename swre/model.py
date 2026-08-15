@@ -120,7 +120,9 @@ class ShallowWaterModel:
         wherever the bed is above the datum.
         """
         d = self.domain
-        if Q <= 0:
+        if not np.isfinite(Q):
+            raise ValueError("River discharge must be finite")
+        if Q == 0:
             h_man = np.full_like(d.x, d.H_mouth)
         else:
             h_man = ((d.cd * Q**2) / (d.g * d.slope_river * d.W**2)) ** (1.0 / 3.0)
@@ -148,6 +150,54 @@ class ShallowWaterModel:
             )
         return cfl
 
+    def _river_boundary_state(self, Q: float) -> tuple[float, float]:
+        """Return Manning-balance depth and velocity for discharge ``Q``.
+
+        The Manning formula degenerates at exactly zero discharge. In that
+        case, retain the package's still-water initial depth and set the
+        boundary velocity to zero.
+        """
+        if not np.isfinite(Q):
+            raise ValueError("River discharge forcing must be finite")
+        if Q == 0.0:
+            return float(self._steady_river_h(0.0)[0]), 0.0
+
+        d = self.domain
+        h0 = ((d.cd * Q**2) / (d.g * d.slope_river * d.Wu[0] ** 2)) ** (
+            1.0 / 3.0
+        )
+        return float(h0), float(Q / (h0 * d.Wu[0]))
+
+    def configure_step(
+        self,
+        dt: float,
+        Q_frc: ForcingFn,
+        sl_frc: ForcingFn,
+    ) -> float:
+        """Configure the timestep and forcing used by :meth:`step`.
+
+        This is useful when continuing a model loaded by
+        :meth:`from_netcdf`. It also checks advective and diffusive
+        stability against the model's current state.
+
+        Returns
+        -------
+        float
+            The inverse gravity-wave CFL ratio
+            ``(dx/dt) / sqrt(g*max(h))``; stable values are at least one.
+        """
+        dt = float(dt)
+        if not np.isfinite(dt) or dt <= 0.0:
+            raise ValueError("dt must be a positive finite number")
+        if not callable(Q_frc) or not callable(sl_frc):
+            raise TypeError("Q_frc and sl_frc must be callable")
+
+        cfl = self._check_cfl(dt)
+        self.dt = dt
+        self._Q_frc = Q_frc
+        self._sl_frc = sl_frc
+        return cfl
+
     # ------------------------------------------------------------------
     # State setters
     # ------------------------------------------------------------------
@@ -172,7 +222,7 @@ class ShallowWaterModel:
             )
 
         if u is None:
-            if Q0 > 0:
+            if Q0 != 0:
                 hu = 0.5 * (h[1:] + h[:-1])
                 u = Q0 / (hu * d.Wu)
             else:
@@ -188,6 +238,11 @@ class ShallowWaterModel:
                     f"({d.x.size - 1},)"
                 )
 
+        if not np.isfinite(h).all() or np.any(h <= 0.0):
+            raise ValueError("Initial h must contain positive finite values")
+        if not np.isfinite(u).all():
+            raise ValueError("Initial u must contain finite values")
+
         self.h = h
         self.u = u
         self.t = 0.0
@@ -198,14 +253,19 @@ class ShallowWaterModel:
     def step(self, n_steps: int = 1) -> None:
         """Advance the model by ``n_steps`` timesteps.
 
-        Requires that :meth:`run` (or a manual ``dt``/forcing setup) has
-        been performed first so that ``self.dt``, ``self._Q_frc`` and
-        ``self._sl_frc`` are populated.
+        Requires that :meth:`run` or :meth:`configure_step` has first
+        configured the timestep and forcing functions.
         """
-        if self.dt is None:
+        if isinstance(n_steps, bool) or not isinstance(n_steps, (int, np.integer)):
+            raise TypeError("n_steps must be an integer")
+        if n_steps < 0:
+            raise ValueError("n_steps must be non-negative")
+        if self.dt is None or not hasattr(self, "_Q_frc") or not hasattr(
+            self, "_sl_frc"
+        ):
             raise RuntimeError(
-                "Timestep not configured. Call run(...) or set up forcing "
-                "via _prepare_step() first."
+                "Timestep and forcing are not configured. Call run(...) or "
+                "configure_step(...) first."
             )
 
         d = self.domain
@@ -218,7 +278,6 @@ class ShallowWaterModel:
         g = d.g
         cd = d.cd
         nu = self.nu
-        slope = d.slope_river
         Q_frc = self._Q_frc
         sl_frc = self._sl_frc
 
@@ -229,8 +288,7 @@ class ShallowWaterModel:
             # ---------------- River boundary condition --------------------
             Q0 = float(Q_frc(self.t))
             # Manning-balance depth and velocity at the upstream u-point.
-            h0 = ((cd * Q0**2) / (g * slope * Wu[0] ** 2)) ** (1.0 / 3.0)
-            u0 = Q0 / (h0 * Wu[0])
+            h0, u0 = self._river_boundary_state(Q0)
 
             # ---------------- Momentum equation on u-points ---------------
             hu = 0.5 * (h[1:] + h[:-1])  # thickness at u-points
@@ -260,7 +318,10 @@ class ShallowWaterModel:
             # interior eta-point) and Hu[-1] (boundary u-point bed).
             eta_bnd = h[-2] + Hu[-1]
             h_bnd = 0.5 * (h[-2] + h[-1])
-            u[-1] = np.sqrt(g / h_bnd) * (eta_bnd - float(sl_frc(self.t)))
+            sea_level = float(sl_frc(self.t))
+            if not np.isfinite(sea_level):
+                raise ValueError("Sea-level forcing must be finite")
+            u[-1] = np.sqrt(g / h_bnd) * (eta_bnd - sea_level)
 
             # ---------------- Continuity equation -------------------------
             qu = u * Wu * hu
@@ -287,8 +348,11 @@ class ShallowWaterModel:
         u0: Optional[np.ndarray] = None,
         verbose: bool = False,
     ) -> xr.Dataset:
-        """Integrate the model over ``[0, T]`` with output every
-        ``save_every`` steps.
+        """Integrate the model over ``[0, T]``.
+
+        Output is saved every ``save_every`` steps and at the final step.
+        ``T`` must be an integer multiple of ``dt`` because the solver does
+        not take partial timesteps.
 
         Parameters
         ----------
@@ -297,7 +361,8 @@ class ShallowWaterModel:
         T : float
             Total integration time [s].
         save_every : int
-            Number of timesteps between saved output frames.
+            Positive number of timesteps between saved output frames. The
+            final state is also saved when it does not fall on this interval.
         Q_frc : callable
             River discharge forcing, ``Q_frc(t)`` -> [m\u00b3 s\u207b\u00b9].
         sl_frc : callable
@@ -318,44 +383,68 @@ class ShallowWaterModel:
         """
         d = self.domain
 
+        dt = float(dt)
+        T = float(T)
+        if not np.isfinite(T) or T < 0.0:
+            raise ValueError("T must be a non-negative finite number")
+        if isinstance(save_every, bool) or not isinstance(
+            save_every, (int, np.integer)
+        ):
+            raise TypeError("save_every must be an integer")
+        if save_every <= 0:
+            raise ValueError("save_every must be positive")
+        if not np.isfinite(dt) or dt <= 0.0:
+            raise ValueError("dt must be a positive finite number")
+        if not callable(Q_frc) or not callable(sl_frc):
+            raise TypeError("Q_frc and sl_frc must be callable")
+        n_steps_float = T / dt
+        n_steps = int(round(n_steps_float))
+        if not np.isclose(n_steps_float, n_steps, rtol=1e-12, atol=1e-12):
+            raise ValueError("T must be an integer multiple of dt")
+
         # Initial state.
         if h0 is None and u0 is None:
             self.initialise(Q0=float(Q_frc(0.0)))
         else:
             self.initialise(h=h0, u=u0, Q0=float(Q_frc(0.0)))
 
-        self.dt = float(dt)
-        self._Q_frc = Q_frc
-        self._sl_frc = sl_frc
+        cfl = self.configure_step(dt, Q_frc, sl_frc)
 
-        cfl = self._check_cfl(dt)
+        save_steps = list(range(save_every, n_steps + 1, save_every))
+        if n_steps and (not save_steps or save_steps[-1] != n_steps):
+            save_steps.append(n_steps)
 
-        n_save = int(np.floor(T / (dt * save_every)))
-        t_out = np.linspace(0.0, dt * n_save * save_every, n_save + 1)
+        t_out = [0.0]
+        h_out = [self.h.copy()]
+        u_out = [self.u.copy()]
+        completed = 0
+        for target in save_steps:
+            self.step(target - completed)
+            completed = target
+            t_out.append(self.t)
+            h_out.append(self.h.copy())
+            u_out.append(self.u.copy())
+            if verbose:
+                print(
+                    f"[swre] step {completed}/{n_steps}  "
+                    f"t={self.t/3600:.2f} h"
+                )
 
-        h_out = np.zeros((n_save + 1, d.N))
-        u_out = np.zeros((n_save + 1, d.N - 1))
-        h_out[0] = self.h
-        u_out[0] = self.u
-
-        for k in range(n_save):
-            self.step(save_every)
-            h_out[k + 1] = self.h
-            u_out[k + 1] = self.u
-            if verbose and (k % max(1, n_save // 10) == 0):
-                print(f"[swre] step {k+1}/{n_save}  t={self.t/3600:.2f} h")
+        t_out_array = np.asarray(t_out)
+        h_out_array = np.asarray(h_out)
+        u_out_array = np.asarray(u_out)
 
         ds = xr.Dataset(
             data_vars=dict(
-                h=(["t", "x"], h_out, {
+                h=(["t", "x"], h_out_array, {
                     "long_name": "water column thickness",
                     "units": "m",
                 }),
-                u=(["t", "xu"], u_out, {
+                u=(["t", "xu"], u_out_array, {
                     "long_name": "depth-averaged along-channel velocity",
                     "units": "m s-1",
                 }),
-                eta=(["t", "x"], h_out + d.H[None, :], {
+                eta=(["t", "x"], h_out_array + d.H[None, :], {
                     "long_name": "free-surface elevation",
                     "units": "m",
                 }),
@@ -366,7 +455,7 @@ class ShallowWaterModel:
                 Wu=(["xu"], d.Wu, {"units": "m"}),
             ),
             coords=dict(
-                t=("t", t_out, {"units": "s", "long_name": "time"}),
+                t=("t", t_out_array, {"units": "s", "long_name": "time"}),
                 x=("x", d.x, {"units": "m",
                               "long_name": "along-channel position"}),
                 xu=("xu", d.xu, {"units": "m"}),
@@ -402,10 +491,11 @@ class ShallowWaterModel:
         """Reconstruct a :class:`ShallowWaterModel` from a saved NetCDF
         run. The geometry stored in the file is used to build the
         :class:`Domain`. The final time level is loaded as the model's
-        current state, so :meth:`step` can be called immediately after
-        re-supplying forcing functions.
+        current state. Call :meth:`configure_step` with a timestep and new
+        forcing functions before resuming with :meth:`step`.
         """
-        ds = xr.open_dataset(path)
+        with xr.open_dataset(path) as opened:
+            ds = opened.load()
         domain = Domain(
             x=ds["x"].values,
             W=ds["W"].values,
@@ -420,7 +510,7 @@ class ShallowWaterModel:
         model.u = ds["u"].isel(t=-1).values.copy()
         model.t = float(ds["t"].isel(t=-1).values)
         model.dt = float(ds.attrs.get("dt", 0.0)) or None
-        model.output = ds.load()
+        model.output = ds
         return model
 
     # ------------------------------------------------------------------
@@ -466,7 +556,11 @@ class ShallowWaterModel:
 
     def plot_hovmoller(self, var: str = "eta"):
         """Hovmöller (time–space) plot of ``var`` (one of ``eta``, ``h``,
-        ``u``)."""
+        ``u``).
+
+        The plot displays time in days for readability; the underlying
+        dataset coordinate remains in seconds.
+        """
         if not hasattr(self, "output"):
             raise RuntimeError("No output to plot; call run(...) first.")
         ds = self.output
@@ -482,12 +576,12 @@ class ShallowWaterModel:
         fig, ax = plt.subplots(figsize=(9, 5))
         x_coord = "x" if "x" in da.dims else "xu"
         x_vals = ds[x_coord].values
-        t_vals = ds["t"].values
-        mesh = ax.pcolormesh(x_vals, t_vals, da.values,
+        t_days = ds["t"].values / 86400.0
+        mesh = ax.pcolormesh(x_vals, t_days, da.values,
                               cmap="RdBu_r", shading="auto")
         fig.colorbar(mesh, ax=ax, label=var)
         ax.set_xlabel("along-channel distance [m]")
-        ax.set_ylabel("time [s]")
+        ax.set_ylabel("time [days]")
         ax.set_title(f"{var} (anomaly)" if var in ("eta", "h") else var)
         fig.tight_layout()
         return fig
