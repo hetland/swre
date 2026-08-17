@@ -7,6 +7,7 @@ import tempfile
 
 import numpy as np
 import pytest
+from matplotlib.collections import QuadMesh
 
 from swre import Domain, ShallowWaterModel
 
@@ -92,12 +93,73 @@ def test_zero_discharge_remains_finite():
     fig = model.plot_hovmoller("eta")
     ax = fig.axes[0]
     assert ax.get_ylabel() == "time [days]"
+    assert ax.get_xlabel() == "along-channel distance [km]"
     assert ds.t.attrs["units"] == "s"
+    assert ds.x.attrs["units"] == "m"
+    assert ds.x.values[-1] == pytest.approx(20_000.0)
     assert ds.t.values[-1] == pytest.approx(10.0)
-    # The plotted y coordinates are converted from seconds to days.
-    y_coordinates = ax.collections[0].get_coordinates()[..., 1]
+    coordinates = ax.collections[0].get_coordinates()
+    # Matplotlib extrapolates half a grid cell beyond the coordinate values.
+    x_coordinates = coordinates[..., 0]
+    y_coordinates = coordinates[..., 1]
+    assert x_coordinates.min() == pytest.approx(-0.1)
+    assert x_coordinates.max() == pytest.approx(20.1)
     assert y_coordinates.min() == pytest.approx(-2.0 / 86400.0)
     assert y_coordinates.max() == pytest.approx(11.0 / 86400.0)
+    fig.clear()
+
+
+def test_interactive_snapshot_slider_updates_artists():
+    model = ShallowWaterModel(make_dom())
+    ds = model.run(
+        dt=1.0,
+        T=10.0,
+        save_every=4,
+        Q_frc=lambda t: 100.0,
+        sl_frc=lambda t: 0.01 * t,
+    )
+
+    fig, slider = model.plot_snapshot_interactive(velocity_limit=2.0)
+    elevation_ax, velocity_ax = fig.axes[:2]
+    surface_line = elevation_ax.lines[1]
+    velocity_mesh = next(
+        artist
+        for artist in velocity_ax.collections
+        if isinstance(artist, QuadMesh)
+    )
+
+    assert slider.label.get_text() == "time [days]"
+    assert velocity_ax.get_xlabel() == "along-channel distance [km]"
+    assert np.allclose(surface_line.get_ydata(), ds.eta.isel(t=0).values)
+    assert np.allclose(
+        np.asarray(velocity_mesh.get_array()).ravel(), ds.u.isel(t=0).values
+    )
+    assert velocity_mesh.norm.vmin == pytest.approx(-2.0)
+    assert velocity_mesh.norm.vmax == pytest.approx(2.0)
+
+    slider.set_val(float(ds.t.values[-1] / 86400.0))
+    assert np.allclose(surface_line.get_ydata(), ds.eta.isel(t=-1).values)
+    assert np.allclose(
+        np.asarray(velocity_mesh.get_array()).ravel(), ds.u.isel(t=-1).values
+    )
+    assert f"{ds.t.values[-1] / 86400.0:.3f} days" in elevation_ax.get_title()
+
+    # Plotting conversions do not modify stored coordinate values or units.
+    assert ds.t.attrs["units"] == "s"
+    assert ds.x.attrs["units"] == "m"
+    assert ds.t.values[-1] == pytest.approx(10.0)
+    assert ds.x.values[-1] == pytest.approx(20_000.0)
+    fig.clear()
+
+    # Velocity uses the staggered xu coordinate, which also stays in metres.
+    fig = model.plot_hovmoller("u")
+    ax = fig.axes[0]
+    assert ax.get_xlabel() == "along-channel distance [km]"
+    assert ds.xu.attrs["units"] == "m"
+    assert ds.xu.values[0] == pytest.approx(100.0)
+    x_coordinates = ax.collections[0].get_coordinates()[..., 0]
+    assert x_coordinates.min() == pytest.approx(0.0)
+    assert x_coordinates.max() == pytest.approx(20.0)
     fig.clear()
 
 

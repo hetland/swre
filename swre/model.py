@@ -8,7 +8,8 @@ and provides:
 * :meth:`run` — convenience wrapper that builds an output
   :class:`xarray.Dataset` and integrates over a target physical duration.
 * :meth:`to_netcdf` / :meth:`from_netcdf` — persist results.
-* :meth:`plot_snapshot`, :meth:`plot_hovmoller` — quick-look plots.
+* :meth:`plot_snapshot`, :meth:`plot_snapshot_interactive`,
+  :meth:`plot_hovmoller` — quick-look plots.
 
 Equations
 ---------
@@ -66,6 +67,8 @@ from typing import Callable, Optional
 import numpy as np
 import xarray as xr
 import matplotlib.pyplot as plt
+from matplotlib.collections import PolyCollection
+from matplotlib.widgets import Slider
 
 from .domain import Domain
 
@@ -554,12 +557,158 @@ class ShallowWaterModel:
         fig.tight_layout()
         return fig
 
+    def plot_snapshot_interactive(
+        self,
+        t_index: int = 0,
+        velocity_limit: Optional[float] = None,
+    ):
+        """Plot an interactive elevation and velocity snapshot.
+
+        A slider selects among the saved output frames. Time is displayed in
+        days and along-channel distance in kilometres, while the underlying
+        dataset coordinates remain in seconds and metres. The lower panel is
+        a plan view whose quadrilateral cells are coloured by velocity on the
+        staggered u-grid.
+
+        Parameters
+        ----------
+        t_index : int
+            Saved frame shown initially. Defaults to the first frame.
+        velocity_limit : float, optional
+            Positive symmetric velocity colour limit [m s\N{SUPERSCRIPT MINUS}\N{SUPERSCRIPT ONE}].
+            By default, the maximum absolute velocity over the full output is
+            used so colours are comparable at every slider position.
+
+        Returns
+        -------
+        tuple
+            ``(figure, slider)``. Keep a reference to the slider while the
+            figure is in use so the widget remains responsive.
+        """
+        if not hasattr(self, "output"):
+            raise RuntimeError("No output to plot; call run(...) first.")
+
+        ds = self.output
+        n_times = ds.sizes["t"]
+        if n_times < 2:
+            raise ValueError(
+                "Interactive snapshots require at least two saved frames"
+            )
+        if isinstance(t_index, bool) or not isinstance(
+            t_index, (int, np.integer)
+        ):
+            raise TypeError("t_index must be an integer")
+        if not -n_times <= t_index < n_times:
+            raise IndexError(
+                f"t_index {t_index} is out of bounds for {n_times} frames"
+            )
+        initial_index = t_index % n_times
+
+        x_km = ds["x"].values / 1e3
+        H = ds["H"].values
+        W = ds["W"].values
+        eta = ds["eta"].values
+        velocity = ds["u"].values
+        t_days = ds["t"].values / 86400.0
+
+        if velocity_limit is None:
+            velocity_limit = float(np.max(np.abs(velocity)))
+            velocity_limit = max(velocity_limit, np.finfo(float).eps)
+        else:
+            velocity_limit = float(velocity_limit)
+            if not np.isfinite(velocity_limit) or velocity_limit <= 0.0:
+                raise ValueError("velocity_limit must be positive and finite")
+
+        fig, axs = plt.subplots(2, 1, figsize=(9, 7), sharex=True)
+        elevation_ax, velocity_ax = axs
+        fig.subplots_adjust(bottom=0.16, right=0.88, hspace=0.28)
+
+        def water_vertices(frame_index: int) -> np.ndarray:
+            return np.concatenate(
+                (
+                    np.column_stack((x_km, H)),
+                    np.column_stack((x_km[::-1], eta[frame_index, ::-1])),
+                )
+            )
+
+        elevation_ax.plot(x_km, H, "k-", label="bed (H)")
+        surface_line, = elevation_ax.plot(
+            x_km,
+            eta[initial_index],
+            "C0-",
+            label="free surface (h+H)",
+        )
+        water = PolyCollection(
+            [water_vertices(initial_index)], alpha=0.2, facecolor="C0"
+        )
+        elevation_ax.add_collection(water)
+        elevation_ax.set_ylabel("elevation [m]")
+        elevation_ax.legend(loc="best")
+        elevation_ax.grid(True)
+        title = elevation_ax.set_title(
+            f"{self.domain.name} — t = {t_days[initial_index]:.3f} days"
+        )
+
+        elevation_min = float(min(np.min(H), np.min(eta)))
+        elevation_max = float(max(np.max(H), np.max(eta)))
+        elevation_pad = max(0.05 * (elevation_max - elevation_min), 0.1)
+        elevation_ax.set_ylim(
+            elevation_min - elevation_pad, elevation_max + elevation_pad
+        )
+
+        cell_x = np.vstack((x_km, x_km))
+        cell_y = np.vstack((-W / 2.0, W / 2.0))
+        velocity_mesh = velocity_ax.pcolormesh(
+            cell_x,
+            cell_y,
+            velocity[initial_index][None, :],
+            cmap="RdBu_r",
+            vmin=-velocity_limit,
+            vmax=velocity_limit,
+            shading="flat",
+        )
+        velocity_ax.set_ylabel("channel width [m]")
+        velocity_ax.set_xlabel("along-channel distance [km]")
+        velocity_ax.grid(True)
+        fig.colorbar(
+            velocity_mesh,
+            ax=axs,
+            label="velocity [m s\N{SUPERSCRIPT MINUS}\N{SUPERSCRIPT ONE}]",
+            pad=0.02,
+        )
+
+        slider_ax = fig.add_axes((0.15, 0.05, 0.65, 0.035))
+        slider = Slider(
+            slider_ax,
+            "time [days]",
+            float(t_days[0]),
+            float(t_days[-1]),
+            valinit=float(t_days[initial_index]),
+            valstep=t_days,
+            valfmt="%.3f",
+        )
+
+        def update(selected_time: float) -> None:
+            frame_index = int(np.argmin(np.abs(t_days - selected_time)))
+            surface_line.set_ydata(eta[frame_index])
+            water.set_verts([water_vertices(frame_index)])
+            velocity_mesh.set_array(velocity[frame_index])
+            title.set_text(
+                f"{self.domain.name} — t = {t_days[frame_index]:.3f} days"
+            )
+            slider.valtext.set_text(f"{t_days[frame_index]:.3f}")
+            fig.canvas.draw_idle()
+
+        slider.on_changed(update)
+        return fig, slider
+
     def plot_hovmoller(self, var: str = "eta"):
         """Hovmöller (time–space) plot of ``var`` (one of ``eta``, ``h``,
         ``u``).
 
-        The plot displays time in days for readability; the underlying
-        dataset coordinate remains in seconds.
+        The plot displays time in days and along-channel distance in
+        kilometres for readability; the underlying dataset coordinates
+        remain in seconds and metres.
         """
         if not hasattr(self, "output"):
             raise RuntimeError("No output to plot; call run(...) first.")
@@ -575,12 +724,12 @@ class ShallowWaterModel:
             da = da - da.mean("t")
         fig, ax = plt.subplots(figsize=(9, 5))
         x_coord = "x" if "x" in da.dims else "xu"
-        x_vals = ds[x_coord].values
+        x_km = ds[x_coord].values / 1e3
         t_days = ds["t"].values / 86400.0
-        mesh = ax.pcolormesh(x_vals, t_days, da.values,
+        mesh = ax.pcolormesh(x_km, t_days, da.values,
                               cmap="RdBu_r", shading="auto")
         fig.colorbar(mesh, ax=ax, label=var)
-        ax.set_xlabel("along-channel distance [m]")
+        ax.set_xlabel("along-channel distance [km]")
         ax.set_ylabel("time [days]")
         ax.set_title(f"{var} (anomaly)" if var in ("eta", "h") else var)
         fig.tight_layout()

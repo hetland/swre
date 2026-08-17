@@ -33,10 +33,18 @@ output:
 
    model.to_netcdf("run.nc")
    fig = model.plot_snapshot()
+   interactive_fig, time_slider = model.plot_snapshot_interactive()
    fig = model.plot_hovmoller("eta")
 
-Hovmöller plots display time in days for readability, while the ``t``
-coordinate in the returned dataset remains in seconds.
+The interactive snapshot uses a discrete time slider to update the free
+surface and a velocity-coloured plan view. Its velocity colour scale is
+fixed across the full run so colours can be compared between frames. Keep a
+reference to ``time_slider`` while using the figure; in Jupyter, select an
+interactive Matplotlib backend such as ``%matplotlib widget``.
+
+Hovmöller plots display time in days and along-channel distance in
+kilometres for readability. The ``t`` coordinate in the returned dataset
+remains in seconds, and the ``x`` and ``xu`` coordinates remain in metres.
 
 What happens during a run
 -------------------------

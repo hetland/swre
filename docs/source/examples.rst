@@ -3,6 +3,19 @@ Examples
 
 The ``examples/`` directory in the repository contains runnable scripts.
 
+Interactive snapshot notebook
+-----------------------------
+
+The notebook ``examples/interactive_snapshot.ipynb`` demonstrates the
+time-slider snapshot and velocity-coloured plan view for a seven-day river
+discharge pulse. The recommended ``environment.yaml`` includes the
+``ipympl`` package required by ``%matplotlib widget``. After creating and
+activating that environment, launch the notebook from the repository root:
+
+.. code-block:: bash
+
+   jupyter lab examples/interactive_snapshot.ipynb
+
 Basic river-estuary run
 -----------------------
 

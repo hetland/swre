@@ -12,8 +12,14 @@ Unreleased
   model loaded from NetCDF.
 * Validate timestepping inputs, forcing values, physical constants, and
   initial state arrays.
-* Display Hovmöller plot time axes in days while retaining seconds in the
-  output dataset.
+* Display Hovmöller plot axes in days and kilometres while retaining seconds
+  and metres in the output dataset.
+* Add an interactive snapshot with a time slider, an updating free surface,
+  and a velocity-coloured ``QuadMesh`` plan view.
+* Add a runnable notebook demonstrating the interactive plot for a seven-day
+  river discharge pulse.
+* Add a minimal regular-user Conda ``environment.yaml`` and a separate
+  ``environment_dev.yaml`` containing the testing and documentation tools.
 
 Versus the ``rivest`` reference
 -------------------------------

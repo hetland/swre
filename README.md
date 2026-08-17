@@ -10,6 +10,45 @@ Laplacian momentum diffusion, a Manning-balance river boundary condition at
 the upstream end, and a Flather/Chapman radiation boundary condition at the
 ocean end.
 
+## Installation
+
+If Conda is not installed, download the installer for your operating system
+and processor from the official [Miniconda installation
+page](https://www.anaconda.com/docs/getting-started/miniconda/install). Run
+the installer, allow it to initialize Conda when prompted, open a new
+terminal, and verify the installation:
+
+```bash
+conda --version
+```
+
+Clone the repository, then create the regular-user environment. This minimal
+environment contains the model, numerical and plotting dependencies,
+JupyterLab, and the `ipympl` interactive backend; it does not install testing
+or documentation tools.
+
+```bash
+git clone https://github.com/example/swre.git
+cd swre
+conda env create -f environment.yaml
+conda activate swre
+```
+
+To synchronize an existing environment after `environment.yaml` changes:
+
+```bash
+conda env update -f environment.yaml --prune
+conda activate swre
+```
+
+Developers who need to run the tests or build the documentation should use
+the separate environment instead:
+
+```bash
+conda env create -f environment_dev.yaml
+conda activate swre-dev
+```
+
 ## Quick start
 
 ```python
@@ -46,15 +85,20 @@ model.to_netcdf("run.nc")
 model.plot_snapshot()
 ```
 
-See `examples/basic_run.py` for a complete, runnable example.
+See `examples/basic_run.py` for a complete script, or launch the interactive
+snapshot notebook with:
+
+```bash
+jupyter lab examples/interactive_snapshot.ipynb
+```
 
 ## Documentation
 
 Full documentation (theory, API, examples) is built with Sphinx and hosted on
-Read the Docs. To build locally:
+Read the Docs. To build locally from the developer environment:
 
 ```bash
-pip install -e ".[docs]"
+conda activate swre-dev
 sphinx-build -b html docs/source docs/build/html
 ```
 

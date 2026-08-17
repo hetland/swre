@@ -1,0 +1,25 @@
+name: swre-dev
+
+channels:
+  - conda-forge
+
+dependencies:
+  - python=3.11
+  - numpy>=1.22
+  - xarray>=2023.1
+  - netcdf4>=1.6
+  - matplotlib>=3.5
+  - pyyaml>=6.0
+  - jupyterlab>=4
+  - ipykernel>=6
+  - ipympl>=0.9
+  - pytest>=7
+  - sphinx>=6
+  - furo
+  - myst-parser
+  - sphinx-autodoc-typehints
+  - setuptools>=61
+  - wheel
+  - pip
+  - pip:
+      - -e .
